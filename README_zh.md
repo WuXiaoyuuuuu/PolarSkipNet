@@ -1,0 +1,185 @@
+# PolarSkipNet：融合极坐标回波与笛卡尔解码的轻量级实时单帧毫米波雷达二维点云重建
+
+<p align="center">
+  <a href="README.md">English</a> | <b>简体中文</b>
+</p>
+
+<p align="center">
+  <img src="assets/fig1_teaser.png" width="96%" alt="PolarSkipNet 综合性能与单帧重建对比"/>
+</p>
+
+**PolarSkipNet** 是一个面向室内实时单帧毫米波雷达二维点云重建的轻量级网络。全网依次连接 **五通道极坐标空洞编码器（0.18M）**、**无参数解析几何映射（`P→C`，0 参数）**、**等距米制笛卡尔 U-Net 解码器（2.14M）** 与 **CPU 双阈值分层取点**，总参数量仅 **2.32M**、计算量仅 **29.79 GFLOPs**，无需堆叠历史帧，也不依赖任何外部预训练大模型。在 RadarHD 官方 18,575 帧测试集上达到 **60.98% F1@20cm** 与 **91.8 Hz（10.89 ms）** 严格单帧推理速度。
+
+---
+
+## 核心特性
+
+- **极简轻量、实时在线**：仅 **2.32M 参数**、**29.79 GFLOPs**；单张 RTX 4090 D 上严格 `Batch = 1` 推理耗时仅 **10.89 ms（91.8 Hz，FP16）** / **13.10 ms（76.3 Hz，FP32）**，比 RadarSFD 快 **388 倍**，比 Radar-Diffusion 快 **5.5 倍**，比 MMSRFormer 快 **5.2 倍**。
+- **保留全部 64 路角度的 PolarSkip 编码器**：直接在原始 `256 × 64` 极坐标网格上构造五通道输入 `[I_log, I_raw, r/R_max, cos θ, sin θ]`，仅沿距离方向以步长 `(2, 1)` 下采样，并采用沿角度方向扩张率为 `(1, 2)` 的空洞卷积，全程保留 64 路原始角度采样并向解码器三尺度提供极坐标跳连。
+- **双阈值分层取点**：在占据概率图上按高低阈值划出高置信层与弱响应层，为弱响应层预留 15% 固定点数名额，找回 6 m 外远场墙体；推理时仅需调节单个密度系数 `d`，无需重训即可切换点云疏密。
+- **优异的帧间一致性与跨平台迁移能力**：在 RadarHD 全部 19 条测试轨迹上，相邻帧 ICP 平移误差降至 **1.82 cm**（比两项扩散基线缩小 **5.2 至 7.8 倍**），纯雷达自位姿建图 IoU 达 **40.5%**；在独立平台 ColoRadar 5 处未见场景上零样本迁移排名第一，单折微调 1.8 分钟后 F1@20cm 达 **53.86%**。
+
+---
+
+## 网络结构与机理
+
+<p align="center">
+  <img src="assets/fig2_architecture.png" width="96%" alt="PolarSkipNet 整体网络结构"/>
+</p>
+
+<p align="center">
+  <img src="assets/fig3_polarskip_detail.png" width="88%" alt="PolarSkip 多尺度编码与跳连结构"/>
+</p>
+
+<p align="center">
+  <img src="assets/fig4_readout_mechanism.png" width="94%" alt="双阈值分层取点机理"/>
+</p>
+
+---
+
+## 实验结果汇总
+
+### 1. RadarHD 官方测试集（19 条轨迹，18,575 帧）
+
+本文及所有自训/复现基线均为 3 独立随机种子（`43, 44, 45`）均值 ± 总体标准差；`2D CA-CFAR` 与官方权重模型（`RadarHD`、`RadarSFD`）为确定性单次评测。经 19 轨 Holm 校正配对 Wilcoxon 检验，本文在 CD、MHD、F1@20cm 和 F1@5cm 上均显著优于全部外部对比方法（校正 `p ≤ 0.0048`）。
+
+| 方法 | 历史窗口 | 参数量 | GFLOPs↓ | 单帧延迟（帧率）↓ | CD (m)↓ | MHD (m)↓ | F1@20cm↑ | F1@5cm↑ | ≥6m 召回↑ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 2D CA-CFAR | 0 s | — | — | 0.63 ms（CPU） | 0.5815 | 0.7472 | 31.18% | 8.09% | 30.06% |
+| U-Net | 0 s | 1.93M | 36.88 | 6.6 ms（151.8 Hz） | 0.6599 ± 0.0269 | 0.9424 ± 0.0470 | 35.33 ± 0.48% | 17.12 ± 0.23% | 8.00 ± 0.22% |
+| RadarHD（41 帧） | 2.0 s | 17.51M | 54.54 | 18.4 ms（54.3 Hz） | 0.4587 | 0.5793 | 47.83% | 23.72% | 22.29% |
+| MMSRFormer | 0 s | 26.12M | 618.85 | 56.5 ms（17.7 Hz） | 0.3724 ± 0.0023 | 0.4802 ± 0.0068 | 51.65 ± 0.71% | 23.06 ± 0.56% | 32.44 ± 0.69% |
+| RadarSFD | 0 s | 868.37M | 18,755.73 | 4,228.8 ms（0.24 Hz） | 0.3546 | 0.4121 | 52.92% | 25.52% | 21.81% |
+| Radar-Diffusion | 0 s | 33.99M | 53.02 | 59.4 ms（16.8 Hz） | 0.3242 ± 0.0019 | 0.3760 ± 0.0020 | 57.44 ± 0.43% | 23.02 ± 0.18% | 33.21 ± 0.47% |
+| **PolarSkipNet（本文）** | **0 s** | **2.32M** | **29.79** | **10.89 ms（91.8 Hz）** | **0.2938 ± 0.0052** | **0.3625 ± 0.0070** | **60.98 ± 0.62%** | **30.35 ± 0.68%** | **35.66 ± 0.48%** |
+
+<p align="center">
+  <img src="assets/fig5_radarhd_qualitative.png" width="96%" alt="RadarHD 定性对比"/>
+</p>
+
+### 2. 下游连续帧 ICP 配准与纯雷达自位姿建图（全部 19 条轨迹）
+
+| 方法 | 相邻帧 ICP↓ | 跨一帧 ICP↓ | 自位姿 ATE (m)↓ | 建图 IoU↑ |
+| :--- | :---: | :---: | :---: | :---: |
+| U-Net | 3.36 ± 0.22 cm / 0.63 ± 0.03° | 5.23 ± 0.13 cm / 0.89 ± 0.01° | 1.015 ± 0.073 | 19.1 ± 0.9% |
+| MMSRFormer | 2.87 ± 0.03 cm / 0.42 ± 0.01° | 4.88 ± 0.07 cm / 0.66 ± 0.01° | 0.569 ± 0.066 | 34.7 ± 0.6% |
+| RadarSFD | 9.50 cm / 1.03° | 10.78 cm / 1.19° | 0.715 | 30.8% |
+| Radar-Diffusion | 14.18 ± 1.86 cm / 1.52 ± 0.20° | 14.93 ± 2.04 cm / 1.63 ± 0.19° | 1.135 ± 0.260 | 29.8 ± 3.5% |
+| **PolarSkipNet（本文）** | **1.82 ± 0.09 cm / 0.31 ± 0.01°** | **3.55 ± 0.04 cm / 0.53 ± 0.01°** | **0.365 ± 0.040** | **40.5 ± 0.7%** |
+
+<p align="center">
+  <img src="assets/fig6_quantitative_analysis.png" width="96%" alt="延迟拆解与连续帧 ICP 误差"/>
+</p>
+
+### 3. ColoRadar 跨平台与跨场景泛化（5 处未见场景，3,000 帧）
+
+| 方法 | CD (m)↓ | MHD (m)↓ | F1@20cm↑ | F1@30cm↑ |
+| :--- | :---: | :---: | :---: | :---: |
+| U-Net | 0.6780 ± 0.0250 | 0.9992 ± 0.0385 | 30.58 ± 0.68% | 40.19 ± 0.81% |
+| RadarHD（41 帧） | 0.7293 | 0.8985 | 25.76% | 34.20% |
+| RadarSFD | 0.6798 | 0.8453 | 27.67% | 36.83% |
+| Radar-Diffusion | 0.5944 ± 0.0089 | 0.7159 ± 0.0107 | 32.73 ± 0.77% | 42.86 ± 0.81% |
+| MMSRFormer | 0.5728 ± 0.0062 | 0.7224 ± 0.0158 | 36.94 ± 0.30% | 46.10 ± 0.19% |
+| **PolarSkipNet（零样本）** | **0.4904 ± 0.0093** | **0.6282 ± 0.0156** | **38.95 ± 0.56%** | **50.02 ± 0.61%** |
+| **PolarSkipNet（5 折微调，1.8 分钟/折）** | **0.4153 ± 0.0101** | **0.5729 ± 0.0135** | **53.86 ± 0.09%** | **63.76 ± 0.25%** |
+
+<p align="center">
+  <img src="assets/fig7_coloradar_zeroshot.png" width="96%" alt="ColoRadar 零样本定性对比"/>
+</p>
+
+### 4. 消融实验（RadarHD 18,575 帧 + 19 轨 ICP/ATE，3 种子）
+
+| 模型配置 | CD (m)↓ | F1@20cm↑ | F1@5cm↑ | Adj ICP (cm)↓ | 自位姿 ATE (m)↓ |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| 无多尺度极坐标跳连 | 0.2956 ± 0.0042 | 60.04 ± 0.45% | 29.47 ± 0.37% | 2.05 ± 0.02 | 0.440 ± 0.039 |
+| 无角度空洞卷积（`dilation=(1,1)`） | 0.3009 ± 0.0099 | 60.34 ± 0.39% | 29.37 ± 0.14% | 1.84 ± 0.02 | 0.439 ± 0.019 |
+| 1-ch：`[I_raw]` | 0.3009 ± 0.0042 | 59.75 ± 0.44% | 28.36 ± 0.55% | 2.18 ± 0.10 | 0.456 ± 0.022 |
+| 2-ch：`[I_log, I_raw]` | 0.3042 ± 0.0019 | 59.55 ± 0.12% | 28.23 ± 0.48% | 2.04 ± 0.05 | 0.418 ± 0.025 |
+| 4-ch：`[I_raw, r/R_max, cos θ, sin θ]` | 0.2941 ± 0.0024 | 60.70 ± 0.30% | 29.39 ± 0.33% | 1.83 ± 0.05 | 0.417 ± 0.012 |
+| **完整 PolarSkipNet（5-ch）** | **0.2938 ± 0.0052** | **60.98 ± 0.62%** | **30.35 ± 0.68%** | **1.82 ± 0.09** | **0.365 ± 0.040** |
+
+---
+
+## 快速开始
+
+### 1. 环境安装
+
+```bash
+git clone https://github.com/WuXiaoyuuuuu/PolarSkipNet.git
+cd PolarSkipNet
+pip install -r requirements.txt
+```
+
+运行自检测试（验证精确参数量 `2,318,713`、前反向传播、全部消融配置、双阈值读出确定性、评测指标、2D CA-CFAR 及自带权重加载）：
+
+```bash
+python tests/test_smoke.py
+```
+
+### 2. 单帧推理
+
+仓库 [`checkpoints/`](checkpoints/README.md) 目录已直接随附 3 个随机种子的预训练权重（每个仅 `9.0 MB`），克隆后即可直接推理：
+
+```bash
+python scripts/infer_single.py \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --input-png /path/to/R_248_308.png \
+  --out-dir outputs/
+```
+
+### 3. RadarHD 从头训练
+
+```bash
+python scripts/train.py \
+  --data-root /path/to/RadarHD/dataset_5 \
+  --out-ckpt checkpoints/polarskipnet_custom.pth \
+  --steps 8000 --batch-size 16 --lr 3e-4 --seed 45
+```
+
+支持通过命令行参数复现全部结构与通道消融（`--input-mode 1ch|2ch|4ch|5ch`、`--no-polar-skips`、`--no-azimuth-dilation`）。
+
+### 4. 全测试集评测与延迟基准
+
+```bash
+# RadarHD 全部 18,575 帧评测（FP16）
+python scripts/eval_radarhd.py \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --radar-dir /path/to/dataset_5/test/radar \
+  --gt-pcd-dir /path/to/gt_label_pcds \
+  --fp16
+
+# 严格等点数 Same-K 对照（例如 K=945 对齐 RadarSFD / MMSRFormer）
+python scripts/eval_radarhd.py \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --radar-dir /path/to/dataset_5/test/radar \
+  --gt-pcd-dir /path/to/gt_label_pcds \
+  --same-k 945 --fp16
+
+# 2D CA-CFAR 传统信号处理基线评测
+python scripts/eval_cacfar2d.py \
+  --radar-dir /path/to/dataset_5/test/radar \
+  --gt-pcd-dir /path/to/gt_label_pcds
+
+# 严格 Batch=1 延迟与 GFLOPs 实测
+python scripts/benchmark_latency.py --fp16
+```
+
+---
+
+## 目录结构
+
+```text
+PolarSkipNet/
+├── polarskipnet/           # 核心代码（坐标映射、模型、损失、双阈值取点、数据集与指标）
+├── scripts/                # 训练、RadarHD 全量评测、2D CA-CFAR、单帧推理与延迟基准脚本
+├── configs/                # RadarHD 与 ColoRadar 配置文件
+├── checkpoints/            # 3 个随机种子预训练权重（每个 9.0 MB）
+├── assets/                 # 论文最新高清图表
+├── tests/                  # 自动化完整性与冒烟测试
+├── README.md               # 英文说明文档
+└── README_zh.md            # 中文说明文档
+```
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

@@ -1,0 +1,32 @@
+# PolarSkipNet zero-shot and 5-fold LOBO fine-tuning configuration for ColoRadar
+dataset:
+  name: ColoRadar
+  scenes: [ec_hallways, arpg_lab, aspen, edgar_army, edgar_classroom]
+  frames_per_scene: 600
+  total_frames: 3000
+  min_range_m: 0.253
+  max_range_m: 7.854
+  max_azimuth_deg: 70.0
+  lidar_z_abs_max_m: 0.30
+
+zero_shot:
+  readout:
+    tau_hi: 0.006
+    tau_lo: 0.002
+    budget_frac: 0.35
+    weak_frac: 0.15
+    max_points: 1750
+
+lobo_finetune:
+  folds: 5
+  steps: 800
+  batch_size: 16
+  lr: 3.0e-5
+  weight_decay: 1.0e-4
+  seeds: [43, 44, 45]
+  readout:
+    tau_hi: 0.30
+    tau_lo: 0.10
+    budget_frac: 0.35
+    weak_frac: 0.15
+    max_points: 1750

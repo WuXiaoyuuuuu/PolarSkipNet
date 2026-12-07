@@ -1,0 +1,185 @@
+# PolarSkipNet: Lightweight Real-Time Single-Frame 2D mmWave Radar Point Cloud Reconstruction
+
+<p align="center">
+  <b>English</b> | <a href="README_zh.md">简体中文</a>
+</p>
+
+<p align="center">
+  <img src="assets/fig1_teaser.png" width="96%" alt="PolarSkipNet Speed-Accuracy-Size Trade-off and Single-Frame Reconstruction"/>
+</p>
+
+**PolarSkipNet** is a lightweight, end-to-end single-frame 2D millimeter-wave (mmWave) radar point cloud reconstruction network. By chaining a **5-channel azimuth-dilated polar encoder** (`0.18M`), an **analytic inverse Polar-to-Cartesian mapping (`P→C`, `0` params)**, an **isotropic metric Cartesian U-Net decoder** (`2.14M`), and a **CPU two-tier stratified readout**, PolarSkipNet reaches **`60.98%` F1@20cm** and **`91.8 Hz` (`10.89 ms`)** single-frame speed with only **`2.32M` parameters** and **`29.79 GFLOPs`** — requiring **no historical frame stacking** and **no external pretrained foundation models**.
+
+---
+
+## Highlights
+
+- **Ultra-Lightweight & Real-Time**: Only **2.32M parameters** and **29.79 GFLOPs**, running at **10.89 ms (91.8 Hz, FP16)** / **13.10 ms (76.3 Hz, FP32)** on a single RTX 4090 D (`Batch = 1`), **388× faster** than RadarSFD, **5.5× faster** than Radar-Diffusion, and **5.2× faster** than MMSRFormer.
+- **Full-Azimuth PolarSkip Encoder**: Encodes `[I_log, I_raw, r/R_max, cos θ, sin θ]` directly on the `256 × 64` polar heatmap with range-only `(2, 1)` downsampling and azimuth dilation `(1, 2)`, preserving all 64 angular bins and injecting multi-scale polar skips into the Cartesian decoder.
+- **Two-Tier Stratified Readout**: Reserves a fixed 15% point budget for the weak-response tier (`τ_lo ≤ P̂ < τ_hi`), recovering far-field walls (`≥ 6 m`) without bloating near-field clutter and enabling retraining-free density control via a single coefficient `d`.
+- **Strong Downstream Consistency & Cross-Platform Transfer**: Achieves **1.82 cm** adjacent-frame ICP translation error (**5.2×–7.8× lower** than diffusion baselines) and **40.5% self-pose mapping IoU** across all 19 RadarHD trajectories, and ranks #1 zero-shot across 5 unseen ColoRadar scenes (**53.86% F1@20cm** after 1.8-min/fold LOBO fine-tuning).
+
+---
+
+## Architecture
+
+<p align="center">
+  <img src="assets/fig2_architecture.png" width="96%" alt="PolarSkipNet Architecture"/>
+</p>
+
+<p align="center">
+  <img src="assets/fig3_polarskip_detail.png" width="88%" alt="PolarSkip Encoder Multi-Scale Detail"/>
+</p>
+
+<p align="center">
+  <img src="assets/fig4_readout_mechanism.png" width="94%" alt="Two-Tier Readout Mechanism"/>
+</p>
+
+---
+
+## Benchmark Results
+
+### 1. RadarHD Official Test Set (19 Trajectories, 18,575 Frames)
+
+All self-trained models are evaluated over 3 independent seeds (`43, 44, 45`, mean ± std). Official checkpoints (`RadarHD`, `RadarSFD`) and `2D CA-CFAR` are deterministic single runs. Holm-corrected paired Wilcoxon tests across 19 trajectories confirm `p ≤ 0.0048` against all baselines on CD, MHD, F1@20cm, and F1@5cm.
+
+| Method | History | Params | GFLOPs↓ | Latency (FPS)↓ | CD (m)↓ | MHD (m)↓ | F1@20cm↑ | F1@5cm↑ | ≥6m Recall↑ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 2D CA-CFAR | 0 s | — | — | 0.63 ms (CPU) | 0.5815 | 0.7472 | 31.18% | 8.09% | 30.06% |
+| U-Net | 0 s | 1.93M | 36.88 | 6.6 ms (151.8 Hz) | 0.6599 ± 0.0269 | 0.9424 ± 0.0470 | 35.33 ± 0.48% | 17.12 ± 0.23% | 8.00 ± 0.22% |
+| RadarHD (41f) | 2.0 s | 17.51M | 54.54 | 18.4 ms (54.3 Hz) | 0.4587 | 0.5793 | 47.83% | 23.72% | 22.29% |
+| MMSRFormer | 0 s | 26.12M | 618.85 | 56.5 ms (17.7 Hz) | 0.3724 ± 0.0023 | 0.4802 ± 0.0068 | 51.65 ± 0.71% | 23.06 ± 0.56% | 32.44 ± 0.69% |
+| RadarSFD | 0 s | 868.37M | 18,755.73 | 4,228.8 ms (0.24 Hz) | 0.3546 | 0.4121 | 52.92% | 25.52% | 21.81% |
+| Radar-Diffusion | 0 s | 33.99M | 53.02 | 59.4 ms (16.8 Hz) | 0.3242 ± 0.0019 | 0.3760 ± 0.0020 | 57.44 ± 0.43% | 23.02 ± 0.18% | 33.21 ± 0.47% |
+| **PolarSkipNet (Ours)** | **0 s** | **2.32M** | **29.79** | **10.89 ms (91.8 Hz)** | **0.2938 ± 0.0052** | **0.3625 ± 0.0070** | **60.98 ± 0.62%** | **30.35 ± 0.68%** | **35.66 ± 0.48%** |
+
+<p align="center">
+  <img src="assets/fig5_radarhd_qualitative.png" width="96%" alt="RadarHD Qualitative Comparison"/>
+</p>
+
+### 2. Downstream Sequential ICP & Self-Pose 2D Mapping (All 19 Trajectories)
+
+| Method | Adjacent ICP (t+1)↓ | Stride-2 ICP (t+2)↓ | Self-Pose ATE (m)↓ | Self-Pose Map IoU↑ |
+| :--- | :---: | :---: | :---: | :---: |
+| U-Net | 3.36 ± 0.22 cm / 0.63 ± 0.03° | 5.23 ± 0.13 cm / 0.89 ± 0.01° | 1.015 ± 0.073 | 19.1 ± 0.9% |
+| MMSRFormer | 2.87 ± 0.03 cm / 0.42 ± 0.01° | 4.88 ± 0.07 cm / 0.66 ± 0.01° | 0.569 ± 0.066 | 34.7 ± 0.6% |
+| RadarSFD | 9.50 cm / 1.03° | 10.78 cm / 1.19° | 0.715 | 30.8% |
+| Radar-Diffusion | 14.18 ± 1.86 cm / 1.52 ± 0.20° | 14.93 ± 2.04 cm / 1.63 ± 0.19° | 1.135 ± 0.260 | 29.8 ± 3.5% |
+| **PolarSkipNet (Ours)** | **1.82 ± 0.09 cm / 0.31 ± 0.01°** | **3.55 ± 0.04 cm / 0.53 ± 0.01°** | **0.365 ± 0.040** | **40.5 ± 0.7%** |
+
+<p align="center">
+  <img src="assets/fig6_quantitative_analysis.png" width="96%" alt="Latency Breakdown and Sequential ICP Error"/>
+</p>
+
+### 3. ColoRadar Cross-Platform Transfer (5 Unseen Scenes, 3,000 Frames)
+
+| Method | CD (m)↓ | MHD (m)↓ | F1@20cm↑ | F1@30cm↑ |
+| :--- | :---: | :---: | :---: | :---: |
+| U-Net | 0.6780 ± 0.0250 | 0.9992 ± 0.0385 | 30.58 ± 0.68% | 40.19 ± 0.81% |
+| RadarHD (41f) | 0.7293 | 0.8985 | 25.76% | 34.20% |
+| RadarSFD | 0.6798 | 0.8453 | 27.67% | 36.83% |
+| Radar-Diffusion | 0.5944 ± 0.0089 | 0.7159 ± 0.0107 | 32.73 ± 0.77% | 42.86 ± 0.81% |
+| MMSRFormer | 0.5728 ± 0.0062 | 0.7224 ± 0.0158 | 36.94 ± 0.30% | 46.10 ± 0.19% |
+| **PolarSkipNet (Zero-Shot)** | **0.4904 ± 0.0093** | **0.6282 ± 0.0156** | **38.95 ± 0.56%** | **50.02 ± 0.61%** |
+| **PolarSkipNet (5-Fold LOBO, 1.8 min/fold)** | **0.4153 ± 0.0101** | **0.5729 ± 0.0135** | **53.86 ± 0.09%** | **63.76 ± 0.25%** |
+
+<p align="center">
+  <img src="assets/fig7_coloradar_zeroshot.png" width="96%" alt="ColoRadar Zero-Shot Qualitative Comparison"/>
+</p>
+
+### 4. Ablation Study (RadarHD 18,575 Frames + 19-Traj ICP/ATE, 3 Seeds)
+
+| Configuration | CD (m)↓ | F1@20cm↑ | F1@5cm↑ | Adj ICP (cm)↓ | Self-Pose ATE (m)↓ |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| w/o Multi-Scale Polar Skips | 0.2956 ± 0.0042 | 60.04 ± 0.45% | 29.47 ± 0.37% | 2.05 ± 0.02 | 0.440 ± 0.039 |
+| w/o Azimuth Dilation (`dilation=(1,1)`) | 0.3009 ± 0.0099 | 60.34 ± 0.39% | 29.37 ± 0.14% | 1.84 ± 0.02 | 0.439 ± 0.019 |
+| 1-ch: `[I_raw]` | 0.3009 ± 0.0042 | 59.75 ± 0.44% | 28.36 ± 0.55% | 2.18 ± 0.10 | 0.456 ± 0.022 |
+| 2-ch: `[I_log, I_raw]` | 0.3042 ± 0.0019 | 59.55 ± 0.12% | 28.23 ± 0.48% | 2.04 ± 0.05 | 0.418 ± 0.025 |
+| 4-ch: `[I_raw, r/R_max, cos θ, sin θ]` | 0.2941 ± 0.0024 | 60.70 ± 0.30% | 29.39 ± 0.33% | 1.83 ± 0.05 | 0.417 ± 0.012 |
+| **Full PolarSkipNet (5-ch)** | **0.2938 ± 0.0052** | **60.98 ± 0.62%** | **30.35 ± 0.68%** | **1.82 ± 0.09** | **0.365 ± 0.040** |
+
+---
+
+## Quick Start
+
+### 1. Installation
+
+```bash
+git clone https://github.com/WuXiaoyuuuuu/PolarSkipNet.git
+cd PolarSkipNet
+pip install -r requirements.txt
+```
+
+Run the self-contained smoke test (verifies exact parameter count `2,318,713`, forward/backward pass, all ablation modes, readout determinism, metrics, 2D CA-CFAR, and bundled checkpoints):
+
+```bash
+python tests/test_smoke.py
+```
+
+### 2. Single-Frame Inference
+
+Three trained 3-seed RadarHD checkpoints (`9.0 MB` each) are included directly under [`checkpoints/`](checkpoints/README.md):
+
+```bash
+python scripts/infer_single.py \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --input-png /path/to/R_248_308.png \
+  --out-dir outputs/
+```
+
+### 3. Training on RadarHD (`dataset_5`)
+
+```bash
+python scripts/train.py \
+  --data-root /path/to/RadarHD/dataset_5 \
+  --out-ckpt checkpoints/polarskipnet_custom.pth \
+  --steps 8000 --batch-size 16 --lr 3e-4 --seed 45
+```
+
+Input and structure ablations are directly supported via flags (`--input-mode 1ch|2ch|4ch|5ch`, `--no-polar-skips`, `--no-azimuth-dilation`).
+
+### 4. Evaluation & Latency Benchmark
+
+```bash
+# Full 18,575-frame RadarHD evaluation (FP16)
+python scripts/eval_radarhd.py \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --radar-dir /path/to/dataset_5/test/radar \
+  --gt-pcd-dir /path/to/gt_label_pcds \
+  --fp16
+
+# Strict Same-K comparison (e.g., K=945 matching RadarSFD / MMSRFormer)
+python scripts/eval_radarhd.py \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --radar-dir /path/to/dataset_5/test/radar \
+  --gt-pcd-dir /path/to/gt_label_pcds \
+  --same-k 945 --fp16
+
+# 2D CA-CFAR signal-processing baseline
+python scripts/eval_cacfar2d.py \
+  --radar-dir /path/to/dataset_5/test/radar \
+  --gt-pcd-dir /path/to/gt_label_pcds
+
+# Strict Batch=1 latency & GFLOPs benchmark
+python scripts/benchmark_latency.py --fp16
+```
+
+---
+
+## Repository Structure
+
+```text
+PolarSkipNet/
+├── polarskipnet/           # Core package (geometry, model, loss, readout, dataset, metrics)
+├── scripts/                # Training, RadarHD eval, 2D CA-CFAR, single-frame inference, latency benchmark
+├── configs/                # Hyperparameter configs for RadarHD and ColoRadar
+├── checkpoints/            # Pretrained 3-seed PolarSkipNet checkpoints (9.0 MB each)
+├── assets/                 # Paper figures
+├── tests/                  # Automated smoke & integrity tests
+├── README.md               # English documentation
+└── README_zh.md            # Chinese documentation
+```
+
+## License
+
+This project is released under the [MIT License](LICENSE).

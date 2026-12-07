@@ -1,0 +1,39 @@
+# PolarSkipNet training and evaluation configuration for RadarHD (dataset_5)
+dataset:
+  name: RadarHD (dataset_5)
+  train_trajectories: 25
+  train_frames: 22781
+  test_trajectories: 19
+  test_frames: 18575
+  val_holdout_trajectories: [116, 127, 138]
+  polar_shape: [256, 64]
+  cartesian_shape: [256, 512]
+  max_range_m: 10.8
+
+model:
+  arch: PolarSkipNet
+  input_mode: 5ch
+  dilation: [1, 2]
+  has_polar_skips: true
+  params: 2318713
+
+train:
+  steps: 8000
+  batch_size: 16
+  optimizer: AdamW
+  lr: 3.0e-4
+  weight_decay: 1.0e-4
+  scheduler: cosine
+  eta_min: 1.0e-6
+  grad_clip_norm: 1.0
+  label_thresh: 0.25
+  wbce_pos_weight: 3.0
+  seeds: [43, 44, 45]
+
+readout:
+  tau_hi: 0.006
+  tau_lo: 0.002
+  budget_frac_default: 0.35
+  budget_frac_compact: 0.25
+  weak_frac: 0.15
+  max_points: 1750
