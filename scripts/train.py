@@ -47,6 +47,7 @@ def main() -> None:
     parser.add_argument("--input-mode", choices=["5ch", "4ch", "2ch", "1ch"], default="5ch")
     parser.add_argument("--no-polar-skips", action="store_true", help="Disable multi-scale polar skip connections.")
     parser.add_argument("--no-azimuth-dilation", action="store_true", help="Use dilation=(1,1) instead of (1,2).")
+    parser.add_argument("--exclude-trajs", nargs="+", default=None, help="Optional trajectory IDs to hold out from training (e.g. 116 127 138).")
     parser.add_argument("--seed", type=int, default=45, help="Random seed (paper uses 43, 44, 45).")
     parser.add_argument("--num-workers", type=int, default=4, help="DataLoader worker processes.")
     parser.add_argument("--log-every", type=int, default=500, help="Print training log interval.")
@@ -66,7 +67,8 @@ def main() -> None:
     n_params = sum(p.numel() for p in model.parameters())
     print(f"PolarSkipNet | mode={args.input_mode} | dilation={dilation} | skips={not args.no_polar_skips} | params={n_params:,}")
 
-    ds = RadarHDDataset(args.data_root, split="train")
+    ds = RadarHDDataset(args.data_root, split="train", exclude_trajs=args.exclude_trajs)
+    print(f"Dataset: {len(ds):,} frames (excluded trajs: {args.exclude_trajs or 'none'})")
     loader = DataLoader(
         ds,
         batch_size=args.batch_size,

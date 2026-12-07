@@ -136,7 +136,9 @@ python scripts/train.py \
   --steps 8000 --batch-size 16 --lr 3e-4 --seed 45
 ```
 
-Input and structure ablations are directly supported via flags (`--input-mode 1ch|2ch|4ch|5ch`, `--no-polar-skips`, `--no-azimuth-dilation`).
+Input and structure ablations are directly supported via flags (`--input-mode 1ch|2ch|4ch|5ch`, `--no-polar-skips`, `--no-azimuth-dilation`). To hold out the validation trajectories instead of training on all 25 trajectories (the bundled checkpoints use all 25), pass `--exclude-trajs 116 127 138`.
+
+Note: `--no-polar-skips` removes all three decoder polar-skip concatenations (`s64`, `s128`, `s256`; `-10,264` params, `2,318,713 → 2,308,449`) while retaining `s64` as the decoder entry stem.
 
 ### 4. Evaluation & Latency Benchmark
 
@@ -162,7 +164,42 @@ python scripts/eval_cacfar2d.py \
 
 # Strict Batch=1 latency & GFLOPs benchmark
 python scripts/benchmark_latency.py --fp16
+
+# Equal-K readout ablation controls (Table 4c: dual | topk | rand_far | rand_roi | single)
+python scripts/eval_radarhd.py \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --radar-dir /path/to/dataset_5/test/radar \
+  --gt-pcd-dir /path/to/gt_label_pcds \
+  --readout-mode topk --fp16 --out-json outputs/topk_s45.json
+
+# Downstream sequential ICP, self-pose ATE, and 2D mapping (requires open3d)
+python scripts/eval_downstream_icp_mapping.py \
+  --data-root /path/to/RadarHD/dataset_5 \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --gt-pcd-dir /path/to/gt_label_pcds \
+  --out-json outputs/downstream_s45.json
+
+# ColoRadar direct cross-dataset transfer or 5-fold LOBO fine-tuning
+python scripts/eval_coloradar.py \
+  --config configs/coloradar.yaml \
+  --projected-root /path/to/coloradar_projected \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --mode zeroshot --out-json outputs/coloradar_zs_s45.json
+
+# Paired trajectory-level exact Wilcoxon, Holm-Bonferroni, cluster bootstrap 95% CI, ddof=0/1
+python scripts/compute_stats.py \
+  --method-json outputs/psnet_s43.json outputs/psnet_s44.json outputs/psnet_s45.json \
+  --baseline topk=outputs/topk_s45.json
 ```
+
+### 5. Evaluation & Implementation Notes
+
+- **Variance convention (`ddof=0` / `ddof=1`)**: Tables above report 3-seed population std (`ddof=0`). Sample std (`ddof=1`) for PolarSkipNet on RadarHD default (`d=0.35`): CD `±0.0064 m`, MHD `±0.0086 m`, F1@20cm `±0.76%`, F1@5cm `±0.83%`, `≥6m` Recall `±0.58%`. `scripts/compute_stats.py` prints both.
+- **Weight decay**: RadarHD training (`scripts/train.py`, `configs/radarhd.yaml`) uses AdamW `weight_decay=1e-4`; ColoRadar 5-fold LOBO fine-tuning (`configs/coloradar.yaml`) uses `weight_decay=1e-2` with source-scene-calibrated readout (`0.30/0.10`, reflecting a `4.43×` higher positive-pixel prior: `3.34%` in `42,308` px vs `0.753%` in `102,946` px).
+- **Metric definitions**: All P/R/F1 and IoU values are **frame/trajectory macro-averages** (`mean(F1_i) ≠ harmonic(mean(P_i), mean(R_i))`). MHD uses mean-based Dubuisson–Jain `max(mean(p2g), mean(g2p))`, unlike the RadarHD paper's median nearest-neighbor MHD; all methods in our tables use the same code. Across all 18,575 RadarHD test frames, tested learned models produced `0` empty predictions, and `238 / 13,198,866` (`0.0018%`) official GT PCD points lie slightly beyond `r = 10.8 m` (`max 10.848 m`). `--same-k` performs deterministic post-hoc random subsampling to at most `K` points.
+- **Coordinate convention (`align_corners=True`)**: Official RadarHD `R_*.png` / `L_*.png` use endpoint-inclusive `np.linspace(0, 10.8, 256)` and `np.linspace(-90°, 90°, W)`, matching `F.grid_sample(..., align_corners=True)` (`0.0000°` error on both `W=64` and `W=512`). Note that `build_polar_geo_channels()` (`polarskipnet/geometry.py`) and `project_coloradar_heatmap()` (`polarskipnet/dataset.py`) currently use `+0.5` bin centers.
+- **Latency & FLOPs**: End-to-end `Batch=1` latency on a single RTX 4090 D is `10.89 ms` (`91.8 Hz`) in FP16 and `13.10 ms` (`76.3 Hz`) in FP32. `29.79 GFLOPs` is measured with PyTorch `FlopCounterMode` (convolution ops).
+- **Safe checkpoint loading**: All repo scripts load checkpoints with `torch.load(..., weights_only=True)`.
 
 ---
 
@@ -171,7 +208,7 @@ python scripts/benchmark_latency.py --fp16
 ```text
 PolarSkipNet/
 ├── polarskipnet/           # Core package (geometry, model, loss, readout, dataset, metrics)
-├── scripts/                # Training, RadarHD eval, 2D CA-CFAR, single-frame inference, latency benchmark
+├── scripts/                # train, eval_radarhd (+ readout modes), eval_cacfar2d, eval_coloradar, eval_downstream_icp_mapping, compute_stats, infer_single, benchmark_latency
 ├── configs/                # Hyperparameter configs for RadarHD and ColoRadar
 ├── checkpoints/            # Pretrained 3-seed PolarSkipNet checkpoints (9.0 MB each)
 ├── assets/                 # Paper figures

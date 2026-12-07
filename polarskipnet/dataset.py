@@ -28,6 +28,7 @@ class RadarHDDataset(Dataset):
         data_root: str | Path,
         split: str = "train",
         exclude_ids: Optional[Iterable[str]] = None,
+        exclude_trajs: Optional[Iterable[str]] = None,
         max_samples: Optional[int] = None,
     ):
         self.root = Path(data_root) / split
@@ -36,12 +37,13 @@ class RadarHDDataset(Dataset):
         if not self.radar_dir.is_dir() or not self.lidar_dir.is_dir():
             raise FileNotFoundError(f"Expected radar/ and lidar/ under {self.root}")
 
-        excluded = set(str(x) for x in exclude_ids) if exclude_ids else set()
+        excluded = {str(x) for x in exclude_ids} if exclude_ids else set()
+        excluded_trajs = {str(x) for x in exclude_trajs} if exclude_trajs else set()
         radar_files = sorted(self.radar_dir.glob("R_*.png"))
         pairs: List[Tuple[str, Path, Path]] = []
         for r_path in radar_files:
             sid = _sample_id_from_radar_path(r_path)
-            if sid in excluded:
+            if sid in excluded or sid.split("_")[0] in excluded_trajs:
                 continue
             l_path = self.lidar_dir / f"L_{sid}.png"
             if l_path.is_file():

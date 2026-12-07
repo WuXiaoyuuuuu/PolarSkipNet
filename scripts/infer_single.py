@@ -18,7 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from polarskipnet import PolarSkipNet, RadarGeometry, dual_tier_readout
+from polarskipnet import RadarGeometry, dual_tier_readout
+from scripts.eval_radarhd import load_checkpoint
 
 
 def save_ascii_pcd(points: np.ndarray, out_path: Path) -> None:
@@ -48,12 +49,7 @@ def main() -> None:
     args = parser.parse_args()
 
     device = torch.device(args.device)
-    ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=False)
-    state = ckpt["model_state"] if isinstance(ckpt, dict) and "model_state" in ckpt else ckpt
-    input_mode = ckpt.get("input_mode", "5ch") if isinstance(ckpt, dict) else "5ch"
-
-    model = PolarSkipNet(input_mode=input_mode).to(device).eval()
-    model.load_state_dict(state, strict=True)
+    model = load_checkpoint(args.ckpt, device)
     geom = RadarGeometry(device=device)
 
     raw_np = np.asarray(Image.open(args.input_png).convert("L"), dtype=np.float32) / 255.0

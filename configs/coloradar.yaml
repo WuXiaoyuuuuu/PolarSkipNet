@@ -22,8 +22,11 @@ lobo_finetune:
   steps: 800
   batch_size: 16
   lr: 3.0e-5
-  weight_decay: 1.0e-4
+  weight_decay: 1.0e-2  # Matches actual LOBO runs (RadarHD training uses 1.0e-4)
   seeds: [43, 44, 45]
+  # Source-scene calibrated (wins 5/5 folds vs 0.006/0.002 on 4 source training scenes;
+  # initial candidate from 3-scene diagnostic). 50x shift reflects 4.43x higher positive-pixel
+  # prior in ColoRadar's smaller common ROI (3.34% in 42,308 px vs 0.753% in 102,946 px).
   readout:
     tau_hi: 0.30
     tau_lo: 0.10

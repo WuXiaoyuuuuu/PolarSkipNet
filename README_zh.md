@@ -136,7 +136,9 @@ python scripts/train.py \
   --steps 8000 --batch-size 16 --lr 3e-4 --seed 45
 ```
 
-支持通过命令行参数复现全部结构与通道消融（`--input-mode 1ch|2ch|4ch|5ch`、`--no-polar-skips`、`--no-azimuth-dilation`）。
+支持通过命令行参数复现全部结构与通道消融（`--input-mode 1ch|2ch|4ch|5ch`、`--no-polar-skips`、`--no-azimuth-dilation`）。自带权重在全部 25 条训练轨迹上训练；如需留出验证轨迹，可传入 `--exclude-trajs 116 127 138`。
+
+注：`--no-polar-skips` 会同时移除解码器 `dec64`、`dec128` 与 `dec256` 的三处极坐标跳连拼接（参数减少 `10,264`，由 `2,318,713` 降至 `2,308,449`），同时保留 `s64` 作为解码器入口特征。
 
 ### 4. 全测试集评测与延迟基准
 
@@ -162,7 +164,42 @@ python scripts/eval_cacfar2d.py \
 
 # 严格 Batch=1 延迟与 GFLOPs 实测
 python scripts/benchmark_latency.py --fp16
+
+# 等点数读出消融对照（表 4c：dual | topk | rand_far | rand_roi | single）
+python scripts/eval_radarhd.py \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --radar-dir /path/to/dataset_5/test/radar \
+  --gt-pcd-dir /path/to/gt_label_pcds \
+  --readout-mode topk --fp16 --out-json outputs/topk_s45.json
+
+# 下游连续帧 ICP、自位姿 ATE 与二维占据建图（需安装 open3d）
+python scripts/eval_downstream_icp_mapping.py \
+  --data-root /path/to/RadarHD/dataset_5 \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --gt-pcd-dir /path/to/gt_label_pcds \
+  --out-json outputs/downstream_s45.json
+
+# ColoRadar 直接跨数据集迁移或 5 折 LOBO 微调
+python scripts/eval_coloradar.py \
+  --config configs/coloradar.yaml \
+  --projected-root /path/to/coloradar_projected \
+  --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
+  --mode zeroshot --out-json outputs/coloradar_zs_s45.json
+
+# 轨迹级配对精确 Wilcoxon、Holm-Bonferroni 校正、聚类自助 95% 置信区间与 ddof=0/1
+python scripts/compute_stats.py \
+  --method-json outputs/psnet_s43.json outputs/psnet_s44.json outputs/psnet_s45.json \
+  --baseline topk=outputs/topk_s45.json
 ```
+
+### 5. 评测口径与实现说明
+
+- **标准差口径（`ddof=0` / `ddof=1`）**：上表汇报 3 种子总体标准差（`ddof=0`）。PolarSkipNet 在 RadarHD 默认配置（`d=0.35`）下的样本标准差（`ddof=1`）为：CD `±0.0064 m`、MHD `±0.0086 m`、F1@20cm `±0.76%`、F1@5cm `±0.83%`、`≥6m` 召回 `±0.58%`。`scripts/compute_stats.py` 同时输出两项。
+- **权重衰减**：RadarHD 从头训练（`scripts/train.py`、`configs/radarhd.yaml`）使用 AdamW `weight_decay=1e-4`；ColoRadar 5 折 LOBO 微调（`configs/coloradar.yaml`）使用 `weight_decay=1e-2`，读出阈值 `0.30/0.10` 在源训练场景上验证锁定（正类像素先验高出 `4.43×`：`42,308` 像素内占 `3.34%`，RadarHD `102,946` 像素内占 `0.753%`）。
+- **指标定义**：所有 P/R/F1 与建图 IoU 均为**逐帧/逐轨迹宏平均**（`mean(F1_i) ≠ harmonic(mean(P_i), mean(R_i))`）。MHD 采用均值型 Dubuisson-Jain 定义 `max(mean(p2g), mean(g2p))`，与 RadarHD 原文的中位数最近邻 MHD 不同；本文各表所有对比方法统一采用同一实现。在全部 18,575 帧 RadarHD 测试集上，已测学习型模型空输出帧数均为 `0`，官方 GT 点云中仅 `238 / 13,198,866`（`0.0018%`）个点略超出 `r = 10.8 m`（最大 `10.848 m`）。`--same-k` 对输出点云做确定性事后随机下采样（至多 `K` 点）。
+- **坐标约定（`align_corners=True`）**：RadarHD 官方 `R_*.png` 与 `L_*.png` 按含端点 `np.linspace(0, 10.8, 256)` 及 `np.linspace(-90°, 90°, W)` 离散，与 `F.grid_sample(..., align_corners=True)` 一致（`W=64` 与 `W=512` 角度误差均为 `0.0000°`）。需说明 `build_polar_geo_channels()`（`polarskipnet/geometry.py`）与 `project_coloradar_heatmap()`（`polarskipnet/dataset.py`）当前使用 `+0.5` 栅格中心约定。
+- **延迟与计算量**：单张 RTX 4090 D 严格 `Batch=1` 端到端耗时为 FP16 `10.89 ms`（`91.8 Hz`）、FP32 `13.10 ms`（`76.3 Hz`）。`29.79 GFLOPs` 由 PyTorch `FlopCounterMode` 统计（仅含卷积算子）。
+- **安全加载**：仓库全部脚本统一使用 `torch.load(..., weights_only=True)`。
 
 ---
 
@@ -171,7 +208,7 @@ python scripts/benchmark_latency.py --fp16
 ```text
 PolarSkipNet/
 ├── polarskipnet/           # 核心代码（坐标映射、模型、损失、双阈值取点、数据集与指标）
-├── scripts/                # 训练、RadarHD 全量评测、2D CA-CFAR、单帧推理与延迟基准脚本
+├── scripts/                # 训练、RadarHD 评测（含读出消融）、2D CA-CFAR、ColoRadar、ICP/建图、统计检验、单帧推理与延迟基准
 ├── configs/                # RadarHD 与 ColoRadar 配置文件
 ├── checkpoints/            # 3 个随机种子预训练权重（每个 9.0 MB）
 ├── assets/                 # 论文最新高清图表
