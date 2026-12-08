@@ -18,8 +18,9 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from polarskipnet import (
-    PolarSkipNet,
+    COORD_ROUTES,
     RadarGeometry,
+    build_model,
     compute_cartesian_target,
     compute_roi_wbce_dice_loss,
 )
@@ -44,6 +45,7 @@ def main() -> None:
     parser.add_argument("--weight-decay", type=float, default=1e-4, help="AdamW weight decay (default: 1e-4).")
     parser.add_argument("--pos-weight", type=float, default=3.0, help="Positive pixel weight for ROI WBCE.")
     parser.add_argument("--label-thresh", type=float, default=0.25, help="Bilinear LiDAR label binarization threshold.")
+    parser.add_argument("--coord-route", choices=list(COORD_ROUTES), default="polarskip", help="Coordinate route (Table 4b).")
     parser.add_argument("--input-mode", choices=["5ch", "4ch", "2ch", "1ch"], default="5ch")
     parser.add_argument("--no-polar-skips", action="store_true", help="Disable multi-scale polar skip connections.")
     parser.add_argument("--no-azimuth-dilation", action="store_true", help="Use dilation=(1,1) instead of (1,2).")
@@ -59,13 +61,14 @@ def main() -> None:
     geom = RadarGeometry(device=device)
 
     dilation = (1, 1) if args.no_azimuth_dilation else (1, 2)
-    model = PolarSkipNet(
+    model = build_model(
+        coord_route=args.coord_route,
         input_mode=args.input_mode,
         dilation=dilation,
         has_polar_skips=not args.no_polar_skips,
     ).to(device)
     n_params = sum(p.numel() for p in model.parameters())
-    print(f"PolarSkipNet | mode={args.input_mode} | dilation={dilation} | skips={not args.no_polar_skips} | params={n_params:,}")
+    print(f"route={args.coord_route} | mode={args.input_mode} | dilation={dilation} | skips={not args.no_polar_skips} | params={n_params:,}")
 
     ds = RadarHDDataset(args.data_root, split="train", exclude_trajs=args.exclude_trajs)
     print(f"Dataset: {len(ds):,} frames (excluded trajs: {args.exclude_trajs or 'none'})")
@@ -81,6 +84,7 @@ def main() -> None:
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.steps, eta_min=1e-6)
 
+    polar_mask = torch.ones((1, 1, 256, 512), device=device, dtype=torch.float32) if args.coord_route == "polar_decode_postproj" else None
     step = 0
     t0 = time.monotonic()
     model.train()
@@ -90,10 +94,12 @@ def main() -> None:
                 break
             raw = batch["raw_polar"].to(device, non_blocking=True)
             lid = batch["lidar_polar"].to(device, non_blocking=True)
-            y_bin = compute_cartesian_target(lid, geom, thresh=args.label_thresh)
-
             logits = model(raw, geom)
-            loss, wbce, dice = compute_roi_wbce_dice_loss(logits, y_bin, geom.m_roi_256, pos_weight=args.pos_weight)
+            if polar_mask is not None:
+                loss, wbce, dice = compute_roi_wbce_dice_loss(logits, lid, polar_mask, pos_weight=args.pos_weight)
+            else:
+                y_bin = compute_cartesian_target(lid, geom, thresh=args.label_thresh)
+                loss, wbce, dice = compute_roi_wbce_dice_loss(logits, y_bin, geom.m_roi_256, pos_weight=args.pos_weight)
 
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
@@ -115,6 +121,7 @@ def main() -> None:
     torch.save(
         {
             "arch": "PolarSkipNet",
+            "coord_route": args.coord_route,
             "input_mode": args.input_mode,
             "dilation": dilation,
             "has_polar_skips": not args.no_polar_skips,

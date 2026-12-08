@@ -22,10 +22,11 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from polarskipnet import (
+    COORD_ROUTES,
     GRID_W,
     MAX_RANGE_M,
-    PolarSkipNet,
     RadarGeometry,
+    build_model,
     compute_pointcloud_metrics,
     dual_tier_readout,
     indices_to_metric_points,
@@ -35,15 +36,16 @@ from polarskipnet import (
 from polarskipnet.geometry import X_CENTERS_NP, Y_CENTERS_NP
 
 
-def load_checkpoint(ckpt_path: Path | str, device: torch.device) -> PolarSkipNet:
-    """Load PolarSkipNet safely (weights_only=True), honoring architecture metadata in dict checkpoints."""
+def load_checkpoint(ckpt_path: Path | str, device: torch.device, coord_route: Optional[str] = None) -> torch.nn.Module:
+    """Load PolarSkipNet or Table 4(b) control safely (weights_only=True), honoring checkpoint metadata."""
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     is_meta = isinstance(ckpt, dict) and "model_state" in ckpt
+    route = coord_route or (ckpt.get("coord_route", "polarskip") if is_meta else "polarskip")
     input_mode = ckpt.get("input_mode", "5ch") if is_meta else "5ch"
     dilation = tuple(ckpt.get("dilation", (1, 2))) if is_meta else (1, 2)
     has_skips = bool(ckpt.get("has_polar_skips", True)) if is_meta else True
     state = ckpt["model_state"] if is_meta else ckpt
-    model = PolarSkipNet(input_mode=input_mode, dilation=dilation, has_polar_skips=has_skips).to(device).eval()
+    model = build_model(coord_route=route, input_mode=input_mode, dilation=dilation, has_polar_skips=has_skips).to(device).eval()
     model.load_state_dict(state, strict=True)
     return model
 
@@ -153,7 +155,13 @@ def load_lidar_polar_png_xy(path: Path) -> np.ndarray:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate PolarSkipNet on RadarHD test frames.")
-    parser.add_argument("--ckpt", type=Path, required=True, help="Path to PolarSkipNet checkpoint (.pth).")
+    parser.add_argument("--ckpt", type=Path, required=True, help="Path to checkpoint (.pth).")
+    parser.add_argument(
+        "--coord-route",
+        choices=list(COORD_ROUTES),
+        default=None,
+        help="Optional coordinate route override (default: from checkpoint metadata, else 'polarskip').",
+    )
     parser.add_argument("--radar-dir", type=Path, required=True, help="Directory containing R_*.png polar test heatmaps.")
     parser.add_argument("--gt-pcd-dir", type=Path, default=None, help="Directory containing official 120_*_label.pcd GT files.")
     parser.add_argument("--gt-lidar-dir", type=Path, default=None, help="Fallback directory containing L_*.png polar GT maps.")
@@ -181,7 +189,7 @@ def main() -> None:
         raise ValueError("Provide either --gt-pcd-dir (official LiDAR PCDs) or --gt-lidar-dir (L_*.png).")
 
     device = torch.device(args.device)
-    model = load_checkpoint(args.ckpt, device)
+    model = load_checkpoint(args.ckpt, device, coord_route=args.coord_route)
 
     use_fp16 = bool(args.fp16 and device.type == "cuda")
     if use_fp16:

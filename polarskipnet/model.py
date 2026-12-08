@@ -192,6 +192,27 @@ class CartesianUNetDecoder(nn.Module):
         return self.head(dec256)
 
 
+MODE_TO_CHANNELS = {"1ch": 1, "2ch": 2, "4ch": 4, "5ch": 5}
+COORD_ROUTES = ("polarskip", "input_interp_cart", "polar_decode_postproj")
+
+
+def build_polar_input_tensor(raw_polar_img: torch.Tensor, geom: RadarGeometry, input_mode: str = "5ch") -> torch.Tensor:
+    """Construct configured polar input tensor from raw intensity (B, 1, 256, 64) in [0, 1]."""
+    b = raw_polar_img.shape[0]
+    if input_mode == "1ch":
+        return raw_polar_img
+    if input_mode == "2ch":
+        ch_log = torch.log1p(raw_polar_img * 255.0) / math.log1p(255.0)
+        return torch.cat([ch_log, raw_polar_img], dim=1)
+    coords = geom.polar_geo_channels.unsqueeze(0).expand(b, -1, -1, -1)
+    if input_mode == "4ch":
+        return torch.cat([raw_polar_img, coords], dim=1)
+    if input_mode == "5ch":
+        ch_log = torch.log1p(raw_polar_img * 255.0) / math.log1p(255.0)
+        return torch.cat([ch_log, raw_polar_img, coords], dim=1)
+    raise ValueError(f"Unsupported input_mode={input_mode!r}; expected one of {tuple(MODE_TO_CHANNELS)}")
+
+
 class PolarSkipNet(nn.Module):
     """End-to-end lightweight single-frame 2D mmWave radar reconstruction network (2.32M params).
 
@@ -206,28 +227,17 @@ class PolarSkipNet(nn.Module):
         has_polar_skips: bool = True,
     ):
         super().__init__()
-        mode_to_ch = {"1ch": 1, "2ch": 2, "4ch": 4, "5ch": 5}
-        if input_mode not in mode_to_ch:
-            raise ValueError(f"Unsupported input_mode={input_mode!r}; expected one of {tuple(mode_to_ch)}")
+        if input_mode not in MODE_TO_CHANNELS:
+            raise ValueError(f"Unsupported input_mode={input_mode!r}; expected one of {tuple(MODE_TO_CHANNELS)}")
         self.input_mode = input_mode
         self.has_polar_skips = has_polar_skips
 
-        self.polar_stem = PolarSkipEncoder(in_channels=mode_to_ch[input_mode], dilation=dilation)
+        self.polar_stem = PolarSkipEncoder(in_channels=MODE_TO_CHANNELS[input_mode], dilation=dilation)
         self.decoder = CartesianUNetDecoder(in_channels=64, has_polar_skips=has_polar_skips)
 
     def build_polar_input(self, raw_polar_img: torch.Tensor, geom: RadarGeometry) -> torch.Tensor:
         """Construct the configured polar input tensor from raw intensity (B, 1, 256, 64) in [0, 1]."""
-        b = raw_polar_img.shape[0]
-        if self.input_mode == "1ch":
-            return raw_polar_img
-        if self.input_mode == "2ch":
-            ch_log = torch.log1p(raw_polar_img * 255.0) / math.log1p(255.0)
-            return torch.cat([ch_log, raw_polar_img], dim=1)
-        coords = geom.polar_geo_channels.unsqueeze(0).expand(b, -1, -1, -1)
-        if self.input_mode == "4ch":
-            return torch.cat([raw_polar_img, coords], dim=1)
-        ch_log = torch.log1p(raw_polar_img * 255.0) / math.log1p(255.0)
-        return torch.cat([ch_log, raw_polar_img, coords], dim=1)
+        return build_polar_input_tensor(raw_polar_img, geom, self.input_mode)
 
     def forward(self, raw_polar_img: torch.Tensor, geom: RadarGeometry) -> torch.Tensor:
         polar_x = self.build_polar_input(raw_polar_img, geom)
@@ -239,3 +249,99 @@ class PolarSkipNet(nn.Module):
         """Predict ROI-masked Cartesian occupancy probability map in [0, 1] with shape (B, 1, 256, 512)."""
         logits = self.forward(raw_polar_img, geom)
         return torch.sigmoid(logits.float()) * geom.m_roi_256.float()
+
+
+class PlainResUNet2D(nn.Module):
+    """Parameter-matched 5-level isotropic 2D ResBlock U-Net (2,314,617 params, 37.83 GFLOPs for 5-ch)."""
+
+    def __init__(self, in_channels: int = 5):
+        super().__init__()
+        self.enc0 = nn.Sequential(
+            nn.Conv2d(in_channels, 32, 3, padding=1),
+            nn.GroupNorm(4, 32),
+            nn.GELU(),
+            ResBlock(32),
+        )
+        self.enc1 = nn.Sequential(
+            nn.Conv2d(32, 48, 3, stride=2, padding=1),
+            nn.GroupNorm(8, 48),
+            nn.GELU(),
+            ResBlock(48),
+        )
+        self.enc2 = nn.Sequential(
+            nn.Conv2d(48, 64, 3, stride=2, padding=1),
+            nn.GroupNorm(8, 64),
+            nn.GELU(),
+            ResBlock(64),
+        )
+        self.dec = CartesianUNetDecoder(in_channels=64, has_polar_skips=True)
+        # Single standard U-Net skip at scale 64: [up64, feat64] (no extra polar s64 concat).
+        self.dec.dec64_fuse[0] = nn.Conv2d(128, 64, 1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        e256 = self.enc0(x)
+        e128 = self.enc1(e256)
+        e64 = self.enc2(e128)
+        return self.dec(e64, polar_skips={"s128": e128, "s256": e256})
+
+
+class InputInterpCartUNet(nn.Module):
+    """Table 4(b) control: bilinearly warp 5-ch polar input to Cartesian ROI, then plain 2D U-Net (2,314,617 params)."""
+
+    def __init__(self, input_mode: str = "5ch"):
+        super().__init__()
+        if input_mode not in MODE_TO_CHANNELS:
+            raise ValueError(f"Unsupported input_mode={input_mode!r}; expected one of {tuple(MODE_TO_CHANNELS)}")
+        self.input_mode = input_mode
+        self.coord_route = "input_interp_cart"
+        self.unet = PlainResUNet2D(MODE_TO_CHANNELS[input_mode])
+
+    def forward(self, raw_polar_img: torch.Tensor, geom: RadarGeometry) -> torch.Tensor:
+        p_in = build_polar_input_tensor(raw_polar_img, geom, self.input_mode)
+        g = geom.cart_grid_256.expand(raw_polar_img.shape[0], -1, -1, -1)
+        c_in = F.grid_sample(p_in, g, mode="bilinear", padding_mode="zeros", align_corners=True) * geom.m_roi_256
+        return self.unet(c_in)
+
+    @torch.inference_mode()
+    def predict_prob(self, raw_polar_img: torch.Tensor, geom: RadarGeometry) -> torch.Tensor:
+        return torch.sigmoid(self.forward(raw_polar_img, geom).float()) * geom.m_roi_256.float()
+
+
+class PolarDecodePostProjUNet(nn.Module):
+    """Table 4(b) control: plain polar 2D U-Net supervised in polar space; float post-projection at infer (2,314,617 params)."""
+
+    def __init__(self, input_mode: str = "5ch"):
+        super().__init__()
+        if input_mode not in MODE_TO_CHANNELS:
+            raise ValueError(f"Unsupported input_mode={input_mode!r}; expected one of {tuple(MODE_TO_CHANNELS)}")
+        self.input_mode = input_mode
+        self.coord_route = "polar_decode_postproj"
+        self.unet = PlainResUNet2D(MODE_TO_CHANNELS[input_mode])
+
+    def forward(self, raw_polar_img: torch.Tensor, geom: RadarGeometry) -> torch.Tensor:
+        p_in = build_polar_input_tensor(raw_polar_img, geom, self.input_mode)
+        p_up = F.interpolate(p_in, size=(256, 512), mode="bilinear", align_corners=True)
+        return self.unet(p_up)
+
+    @torch.inference_mode()
+    def predict_prob(self, raw_polar_img: torch.Tensor, geom: RadarGeometry) -> torch.Tensor:
+        prob_pol = torch.sigmoid(self.forward(raw_polar_img, geom).float())
+        g = geom.cart_grid_256.float().expand(prob_pol.shape[0], -1, -1, -1)
+        prob_cart = F.grid_sample(prob_pol, g, mode="bilinear", padding_mode="zeros", align_corners=True)
+        return prob_cart * geom.m_roi_256.float()
+
+
+def build_model(
+    coord_route: str = "polarskip",
+    input_mode: str = "5ch",
+    dilation: Tuple[int, int] = (1, 2),
+    has_polar_skips: bool = True,
+) -> nn.Module:
+    """Instantiate PolarSkipNet or a parameter-matched Table 4(b) coordinate-route control."""
+    if coord_route == "polarskip":
+        return PolarSkipNet(input_mode=input_mode, dilation=dilation, has_polar_skips=has_polar_skips)
+    if coord_route == "input_interp_cart":
+        return InputInterpCartUNet(input_mode=input_mode)
+    if coord_route == "polar_decode_postproj":
+        return PolarDecodePostProjUNet(input_mode=input_mode)
+    raise ValueError(f"Unsupported coord_route={coord_route!r}; expected one of {COORD_ROUTES}")

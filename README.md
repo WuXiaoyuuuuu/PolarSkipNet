@@ -161,7 +161,7 @@ python scripts/eval_radarhd.py \
   --gt-pcd-dir /path/to/gt_label_pcds \
   --fp16
 
-# Strict Same-K comparison (e.g., K=945 matching RadarSFD / MMSRFormer)
+# Strict Same-K comparison (e.g., K=945 matching RadarSFD)
 python scripts/eval_radarhd.py \
   --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
   --radar-dir /path/to/dataset_5/test/radar \
@@ -219,7 +219,7 @@ python scripts/compute_stats.py \
 ```text
 PolarSkipNet/
 ├── polarskipnet/           # Core package (geometry, model, loss, readout, dataset, metrics)
-├── scripts/                # train, eval_radarhd (+ readout modes), eval_cacfar2d, eval_coloradar, eval_downstream_icp_mapping, compute_stats, infer_single, benchmark_latency
+├── scripts/                # train (+ --coord-route), eval_radarhd (+ readout modes), eval_baseline_readout, eval_calibration_bins, eval_cacfar2d, eval_coloradar, eval_downstream_icp_mapping, compute_stats, infer_single, benchmark_latency
 ├── configs/                # Hyperparameter configs for RadarHD and ColoRadar
 ├── checkpoints/            # Pretrained 3-seed PolarSkipNet checkpoints (9.0 MB each)
 ├── assets/                 # Paper figures

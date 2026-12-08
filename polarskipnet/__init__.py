@@ -15,7 +15,18 @@ from .geometry import (
 )
 from .loss import compute_cartesian_target, compute_roi_wbce_dice_loss
 from .metrics import compute_pointcloud_metrics
-from .model import CartesianUNetDecoder, DilatedResBlock, PolarSkipEncoder, PolarSkipNet, ResBlock
+from .model import (
+    COORD_ROUTES,
+    CartesianUNetDecoder,
+    DilatedResBlock,
+    InputInterpCartUNet,
+    PlainResUNet2D,
+    PolarDecodePostProjUNet,
+    PolarSkipEncoder,
+    PolarSkipNet,
+    ResBlock,
+    build_model,
+)
 from .readout import dual_tier_readout, single_threshold_readout, subsample_same_k
 
 __all__ = [
@@ -30,11 +41,16 @@ __all__ = [
     "build_cart_grid",
     "build_polar_geo_channels",
     "indices_to_metric_points",
+    "COORD_ROUTES",
     "ResBlock",
     "DilatedResBlock",
     "PolarSkipEncoder",
     "CartesianUNetDecoder",
     "PolarSkipNet",
+    "PlainResUNet2D",
+    "InputInterpCartUNet",
+    "PolarDecodePostProjUNet",
+    "build_model",
     "compute_cartesian_target",
     "compute_roi_wbce_dice_loss",
     "dual_tier_readout",

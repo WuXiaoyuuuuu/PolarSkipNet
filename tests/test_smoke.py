@@ -18,6 +18,7 @@ if str(REPO_ROOT) not in sys.path:
 from polarskipnet import (
     PolarSkipNet,
     RadarGeometry,
+    build_model,
     compute_cartesian_target,
     compute_pointcloud_metrics,
     compute_roi_wbce_dice_loss,
@@ -26,7 +27,9 @@ from polarskipnet import (
 )
 from polarskipnet.dataset import RadarHDDataset
 from scripts.compute_stats import cluster_bootstrap_ci, holm_bonferroni, paired_wilcoxon_and_ci
+from scripts.eval_baseline_readout import extract_points_with_counts, load_pred_map
 from scripts.eval_cacfar2d import detect_cacfar_2d
+from scripts.eval_calibration_bins import LOG_EDGES, compute_bin_stats
 from scripts.eval_radarhd import load_checkpoint, readout_control
 
 
@@ -65,6 +68,16 @@ def run_all_tests() -> None:
         with torch.inference_mode():
             out = m_ab.predict_prob(raw[:1], geom)
         assert out.shape == (1, 1, 256, 512)
+
+    # 3b. Table 4(b) parameter-matched coordinate-route controls (exact 2,314,617 params)
+    assert sum(p.numel() for p in build_model("polarskip").parameters()) == 2_318_713
+    for route in ("input_interp_cart", "polar_decode_postproj"):
+        m_rt = build_model(route).to(device).eval()
+        rp = sum(p.numel() for p in m_rt.parameters())
+        assert rp == 2_314_617, f"Expected 2,314,617 params for {route}, got {rp}"
+        with torch.inference_mode():
+            out_rt = m_rt.predict_prob(raw[:1], geom)
+        assert out_rt.shape == (1, 1, 256, 512) and float(out_rt.min()) >= 0.0 and float(out_rt.max()) <= 1.0
 
     # 4. Two-tier readout determinism & Same-K subsampling
     prob = np.random.default_rng(0).uniform(0.0, 0.05, size=(256, 512)).astype(np.float32)
@@ -113,11 +126,28 @@ def run_all_tests() -> None:
         assert m_loaded.input_mode == "2ch" and not m_loaded.has_polar_skips
         assert m_loaded.polar_stem.enc0[3].conv1.dilation == (1, 1)
 
-    # 7. Verify equal-K readout ablation controls & stats helpers
+        m_rt_cpu = build_model("polar_decode_postproj")
+        rt_ck = root / "polar_post.pth"
+        torch.save({"coord_route": "polar_decode_postproj", "input_mode": "5ch", "model_state": m_rt_cpu.state_dict()}, rt_ck)
+        assert getattr(load_checkpoint(rt_ck, torch.device("cpu")), "coord_route") == "polar_decode_postproj"
+
+        np.save(root / "m.npy", prob)
+        np.savez_compressed(root / "m.npz", prob=prob)
+        assert load_pred_map(root / "m.npy").shape == (256, 512)
+        assert load_pred_map(root / "m.npz", "prob").shape == (256, 512)
+
+    # 7. Verify equal-K readout ablation controls, baseline cross-readout, calibration bins & stats helpers
     far_mask = np.ones_like(geom.m_roi_256_np, dtype=bool)
     p_topk = readout_control(prob, "248_308", "topk", 0.006, 0.002, 0.35, 0.15, 1750, geom.m_roi_256_np, far_mask)
     p_rfar = readout_control(prob, "248_308", "rand_far", 0.006, 0.002, 0.35, 0.15, 1750, geom.m_roi_256_np, far_mask)
     assert len(p_topk) == len(p1) and len(p_rfar) == len(p1)
+
+    for bmode in ("dual", "quantile", "topk"):
+        bp, bk0, bsw = extract_points_with_counts(prob, "248_308", bmode, geom.m_roi_256_np, far_mask)
+        assert bp.ndim == 2 and bp.shape[1] == 3 and bk0 > 0 and bsw >= 0
+    assert len(LOG_EDGES) == 13
+    cal = compute_bin_stats([0.0, 0.5, 1.0], np.array([10, 10]), np.array([2.0, 8.0]), np.array([1.0, 9.0]))
+    assert cal["strictly_monotonic"] and abs(cal["ece"] - 0.1) < 1e-12
 
     adj = holm_bonferroni({"a": 0.01, "b": 0.04, "c": 0.03})
     assert abs(adj["a"] - 0.03) < 1e-12 and abs(adj["c"] - 0.06) < 1e-12 and abs(adj["b"] - 0.06) < 1e-12

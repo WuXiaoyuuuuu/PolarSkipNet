@@ -161,7 +161,7 @@ python scripts/eval_radarhd.py \
   --gt-pcd-dir /path/to/gt_label_pcds \
   --fp16
 
-# 严格等点数 Same-K 对照（例如 K=945 对齐 RadarSFD / MMSRFormer）
+# 严格等点数 Same-K 对照（例如 K=945 对齐 RadarSFD）
 python scripts/eval_radarhd.py \
   --ckpt checkpoints/polarskipnet_radarhd_seed45.pth \
   --radar-dir /path/to/dataset_5/test/radar \
@@ -219,7 +219,7 @@ python scripts/compute_stats.py \
 ```text
 PolarSkipNet/
 ├── polarskipnet/           # 核心代码（坐标映射、模型、损失、双阈值取点、数据集与指标）
-├── scripts/                # 训练、RadarHD 评测（含读出消融）、2D CA-CFAR、ColoRadar、ICP/建图、统计检验、单帧推理与延迟基准
+├── scripts/                # 训练（含 --coord-route）、RadarHD 评测、基线跨读出、12 档校准、2D CA-CFAR、ColoRadar、ICP/建图、统计检验、单帧推理与延迟基准
 ├── configs/                # RadarHD 与 ColoRadar 配置文件
 ├── checkpoints/            # 3 个随机种子预训练权重（每个 9.0 MB）
 ├── assets/                 # 论文最新高清图表
