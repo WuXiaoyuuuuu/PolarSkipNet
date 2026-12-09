@@ -79,11 +79,11 @@ def run_all_tests() -> None:
             out_rt = m_rt.predict_prob(raw[:1], geom)
         assert out_rt.shape == (1, 1, 256, 512) and float(out_rt.min()) >= 0.0 and float(out_rt.max()) <= 1.0
 
-    # 4. Two-tier readout determinism & Same-K subsampling
+    # 4. Deterministic RNG-free dual-threshold readout & Same-K subsampling
     prob = np.random.default_rng(0).uniform(0.0, 0.05, size=(256, 512)).astype(np.float32)
     p1 = dual_tier_readout(prob, sample_id="248_308", roi_mask=geom.m_roi_256_np)
-    p2 = dual_tier_readout(prob, sample_id="248_308", roi_mask=geom.m_roi_256_np)
-    assert p1.shape[1] == 3 and np.array_equal(p1, p2), "Two-tier readout must be deterministic"
+    p2 = dual_tier_readout(prob, sample_id="different_id", roi_mask=geom.m_roi_256_np)
+    assert p1.shape[1] == 3 and np.array_equal(p1, p2), "Dual-threshold readout must be 100% deterministic and sample-ID invariant"
     p_sub = subsample_same_k(p1, 200, sample_id="248_308")
     assert len(p_sub) <= 200
 
