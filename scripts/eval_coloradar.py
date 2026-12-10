@@ -36,8 +36,7 @@ from scripts.train import set_seed
 class ColoRadarProjectedDataset(Dataset):
     """Pre-projected 256x64 polar radar PNGs and paired 256x512 polar LiDAR PNGs.
 
-    # ponytail: expects PNGs produced via polarskipnet.dataset.project_coloradar_heatmap;
-    # add raw .zip unpacking and low-motion pose filtering here if reproducing from raw bags.
+    Expects PNGs produced via polarskipnet.dataset.project_coloradar_heatmap.
     """
 
     def __init__(self, scene_dirs: List[Path]):

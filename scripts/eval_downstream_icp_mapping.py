@@ -89,7 +89,8 @@ def main() -> None:
     parser.add_argument("--ckpt", type=Path, required=True, help="PolarSkipNet checkpoint (.pth).")
     parser.add_argument("--gt-pcd-dir", type=Path, default=None, help="Optional official 120_*_label.pcd directory.")
     parser.add_argument("--traj", type=str, default=None, help="Optional single trajectory ID (omit for all 19).")
-    parser.add_argument("--map-frames", type=int, default=120, help="Contiguous frames per trajectory (default: 120).")
+    parser.add_argument("--icp-pairs", type=int, default=100, help="Uniformly sampled triplets per trajectory for pairwise ICP (default: 100, 1,900 total across 19 trajectories).")
+    parser.add_argument("--map-frames", type=int, default=120, help="Contiguous frames per trajectory for self-pose ATE and mapping (default: 120).")
     parser.add_argument("--hit-thresh", type=int, default=5, help="Occupancy hit threshold (default: 5).")
     parser.add_argument("--tau-hi", type=float, default=0.006)
     parser.add_argument("--tau-lo", type=float, default=0.002)
@@ -119,11 +120,24 @@ def main() -> None:
     per_traj_map: Dict[str, Dict[str, float]] = {}
 
     for tr in sorted(by_traj):
-        frames = sorted(by_traj[tr])[: args.map_frames]
-        if not frames:
+        all_frames = sorted(by_traj[tr])
+        if not all_frames:
             continue
+        map_frames = all_frames[: args.map_frames]
+        idx_map = {idx: sid for idx, sid in all_frames}
+        valid_starts = [idx for idx, _ in all_frames if (idx + 1) in idx_map and (idx + 2) in idx_map]
+        if args.icp_pairs > 0 and valid_starts:
+            sel_pos = np.unique(np.linspace(0, len(valid_starts) - 1, min(args.icp_pairs, len(valid_starts)), dtype=int))
+            triplets = [(idx_map[valid_starts[p]], idx_map[valid_starts[p] + 1], idx_map[valid_starts[p] + 2]) for p in sel_pos]
+        else:
+            triplets = [(map_frames[i][1], map_frames[i + 1][1], map_frames[i + 2][1]) for i in range(max(0, len(map_frames) - 2))]
+
+        needed_sids = {sid for _, sid in map_frames}
+        for a, b, c in triplets:
+            needed_sids.update((a, b, c))
+
         preds, gts = {}, {}
-        for _, sid in frames:
+        for sid in sorted(needed_sids):
             raw = np.asarray(Image.open(radar_dir / f"R_{sid}.png").convert("L"), dtype=np.float32) / 255.0
             if args.gt_pcd_dir is not None:
                 gts[sid] = load_pcd_xy(args.gt_pcd_dir / f"120_{sid}_label.pcd")
@@ -141,30 +155,33 @@ def main() -> None:
                 roi_mask=geom.m_roi_256_np,
             )[:, :2]
 
-        sids = [sid for _, sid in frames]
+        for s0, s1, s2 in triplets:
+            ok_gt1, t_gt1 = icp_pair(gts[s1], gts[s0])
+            if ok_gt1:
+                t1_total += 1
+                ok_p1, t_p1 = icp_pair(preds[s1], preds[s0])
+                if ok_p1:
+                    t1_conv += 1
+                    dt = np.linalg.inv(t_gt1) @ t_p1
+                    t1_dt.append(float(np.hypot(dt[0, 3], dt[1, 3])) * 100.0)
+                    t1_dyaw.append(float(abs(np.degrees(np.arctan2(dt[1, 0], dt[0, 0])))))
+            ok_gt2, t_gt2 = icp_pair(gts[s2], gts[s0])
+            if ok_gt2:
+                t2_total += 1
+                ok_p2, t_p2 = icp_pair(preds[s2], preds[s0])
+                if ok_p2:
+                    t2_conv += 1
+                    dt = np.linalg.inv(t_gt2) @ t_p2
+                    t2_dt.append(float(np.hypot(dt[0, 3], dt[1, 3])) * 100.0)
+                    t2_dyaw.append(float(abs(np.degrees(np.arctan2(dt[1, 0], dt[0, 0])))))
+
+        sids = [sid for _, sid in map_frames]
         gt_poses, pred_poses = [np.eye(4)], [np.eye(4)]
         for i in range(len(sids) - 1):
             ok_gt, t_gt = icp_pair(gts[sids[i + 1]], gts[sids[i]])
             gt_poses.append(gt_poses[-1] @ (t_gt if ok_gt else np.eye(4)))
             ok_p, t_p = icp_pair(preds[sids[i + 1]], preds[sids[i]])
             pred_poses.append(pred_poses[-1] @ (t_p if ok_p else np.eye(4)))
-            if ok_gt:
-                t1_total += 1
-                if ok_p:
-                    t1_conv += 1
-                    dt = np.linalg.inv(t_gt) @ t_p
-                    t1_dt.append(float(np.hypot(dt[0, 3], dt[1, 3])) * 100.0)
-                    t1_dyaw.append(float(abs(np.degrees(np.arctan2(dt[1, 0], dt[0, 0])))))
-        for i in range(len(sids) - 2):
-            ok_gt, t_gt = icp_pair(gts[sids[i + 2]], gts[sids[i]])
-            ok_p, t_p = icp_pair(preds[sids[i + 2]], preds[sids[i]])
-            if ok_gt:
-                t2_total += 1
-                if ok_p:
-                    t2_conv += 1
-                    dt = np.linalg.inv(t_gt) @ t_p
-                    t2_dt.append(float(np.hypot(dt[0, 3], dt[1, 3])) * 100.0)
-                    t2_dyaw.append(float(abs(np.degrees(np.arctan2(dt[1, 0], dt[0, 0])))))
 
         w_gt = [gts[s] @ gt_poses[i][:2, :2].T + gt_poses[i][:2, 3] for i, s in enumerate(sids)]
         w_self = [preds[s] @ pred_poses[i][:2, :2].T + pred_poses[i][:2, 3] for i, s in enumerate(sids)]
