@@ -179,7 +179,7 @@ def main() -> None:
         rcfg = cfg["zero_shot"]["readout"]
         for sc in scenes:
             per_scene[sc] = eval_scene(
-                model, args.projected_root / sc / "eval", geom, geom.m_roi_256_np, roi_bounds, device, rcfg, cap_k
+                model, args.projected_root / sc / "eval", geom, m_roi_cr_np, roi_bounds, device, rcfg, cap_k
             )
     else:
         lcfg = cfg["lobo_finetune"]

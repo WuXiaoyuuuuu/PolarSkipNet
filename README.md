@@ -8,16 +8,16 @@
   <img src="assets/fig1_teaser.png" width="96%" alt="PolarSkipNet Speed-Accuracy-Size Trade-off and Single-Frame Reconstruction"/>
 </p>
 
-**PolarSkipNet** is a lightweight, end-to-end single-frame 2D millimeter-wave (mmWave) radar point cloud reconstruction network. By aligning feature extraction with radar polar geometry — chaining a **5-channel azimuth-dilated polar encoder** (`0.18M`), an **analytic inverse Polar-to-Cartesian mapping (`P→C`, `0` params)**, an **isotropic metric Cartesian U-Net decoder** (`2.14M`), and a **100% deterministic CPU dual-threshold readout** — PolarSkipNet reaches **`61.31%` F1@20cm** and **`83.0 Hz` (`12.05 ms`)** single-frame speed with only **`2.32M` parameters** and **`29.79 GFLOPs`**, trained from scratch with **no historical frame stacking** and **no external pretrained vision backbones**.
+**PolarSkipNet** is a lightweight, end-to-end single-frame 2D millimeter-wave (mmWave) radar point cloud reconstruction network. By aligning feature extraction with radar polar geometry, chaining a **5-channel azimuth-dilated polar encoder** (`0.18M`), an **analytic inverse Polar-to-Cartesian mapping (`P→C`, `0` params)**, an **isotropic metric Cartesian U-Net decoder** (`2.14M`), and a **100% deterministic CPU dual-threshold readout**, PolarSkipNet reaches **`61.31%` F1@20cm** and **`95.4 Hz` (`10.48 ms`)** single-frame speed with only **`2.32M` parameters** and **`29.79 GFLOPs`**, trained from scratch with **no historical frame stacking** and **no external pretrained vision backbones**.
 
 ---
 
 ## Highlights
 
-- **Ultra-Lightweight & Desktop-GPU Real-Time**: Only **2.32M parameters** and **29.79 GFLOPs**, running at **12.05 ms (83.0 Hz, FP16)** / **13.82 ms (72.4 Hz, FP32)** on a single desktop **RTX 4090 D** (`Batch = 1`; **194.4× faster** than 50-step RadarSFD, **108×** vs. its paper's 1.3 s, **4.37×** vs. MMSRFormer, and **4.18×** vs. Radar-Diffusion; edge deployment not benchmarked). Switching to the RNG-free equal-stride readout cuts CPU readout time to **0.67 ms**.
+- **Ultra-Lightweight & Desktop-GPU Real-Time**: Only **2.32M parameters** and **29.79 GFLOPs**, running at **10.48 ms (95.4 Hz, FP16; 9.88 ms GPU + 0.60 ms CPU readout)** / **11.93 ms (83.8 Hz, FP32)** on a single idle desktop **RTX 4090 D** (`Batch = 1`; **248.3× faster** than 50-step RadarSFD, **5.07×** vs. mmSRFormer, and **4.86×** vs. Radar-Diffusion; edge deployment not benchmarked).
 - **Full-Azimuth PolarSkip Encoder**: Encodes `[I_log, I_raw, r/R_max, cos θ, sin θ]` directly on the `256 × 64` polar heatmap (64-bin azimuth FFT grid) with range-only `(2, 1)` downsampling and azimuth dilation `(1, 2)`, preserving all 64 angular grid bins and injecting multi-scale polar skips into the Cartesian decoder.
-- **Deterministic High-Low Dual-Threshold Readout**: Reserves a 15% point quota for the weak-response band (`τ_lo ≤ P̂ < τ_hi`) via 100% deterministic, RNG-free equal-stride indexing (`np.linspace`). Raises `≥6 m` recall from `12.26%` (global Top-K) to **`36.95%`** while `84.7%–85.4%` of weak-only false-positive cells are automatically filtered out in 120-frame mapping (`hits ≥ 5`). Under matched point budgets, PolarSkipNet leads in CD for **`K ≥ 460`** (`0.315` vs. `0.326 m`) and leads in both F1@20cm and CD for **`K ≥ 700`**.
-- **Downstream Consistency & Cross-Dataset / Cross-Scene Transfer**: Achieves **1.77 cm / 0.30°** adjacent-frame ICP error (`100.0%` convergence; **5.4×–6.5× lower** translation error than default diffusion baselines), **0.388 m self-pose ATE**, and **40.9% self-pose mapping IoU** across all 19 RadarHD trajectories, and ranks #1 in direct cross-dataset transfer across 5 unseen ColoRadar scenes (**39.24% F1@20cm**; **54.33%** after 1.8-min/fold 5-fold LOBO fine-tuning).
+- **Deterministic High-Low Dual-Threshold Readout**: Reserves a 15% point quota for the weak-response band (`τ_lo ≤ P̂ < τ_hi`) via 100% deterministic, RNG-free equal-stride indexing (`np.linspace`, `0.60 ms` on CPU). Raises `≥6 m` recall from `12.26%` (global Top-K) to **`36.95%`** while `84.7%–85.4%` of weak-only false-positive cells are automatically filtered out in 120-frame mapping (`hits ≥ 5`). Under matched point budgets, PolarSkipNet leads in CD for **`K ≥ 460`** (`0.315` vs. `0.324 m`) and leads in both F1@20cm and CD for **`K ≥ 700`**.
+- **Downstream Consistency & Cross-Dataset / Cross-Scene Transfer**: Achieves **1.77 cm / 0.30°** adjacent-frame ICP error (`100.0%` convergence; **5.4×–6.5× lower** translation error than default diffusion baselines), **0.388 m self-pose ATE**, and **40.9% self-pose mapping IoU** across all 19 RadarHD trajectories, and ranks #1 in direct cross-dataset transfer across 5 unseen ColoRadar scenes (**39.59% F1@20cm**; **54.33%** after 1.8-min/fold 5-fold LOBO fine-tuning).
 
 ---
 
@@ -46,12 +46,12 @@ All self-trained models are evaluated over 3 independent seeds (`43, 44, 45`, me
 | Method | History | Avg Pts | Params | GFLOPs↓ | FP16 (FPS) / FP32↓ | CD (m)↓ | MHD (m)↓ | F1@20cm↑ | F1@5cm↑ | ≥6m Recall↑ |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | 2D CA-CFAR | 0 s | 420.2 | — | — | 0.63 ms (CPU) | 0.5815 | 0.7472 | 31.18% | 8.09% | 30.06% |
-| U-Net | 0 s | 1,347.3 | 1.93M | 36.88 | 6.16 ms (162.3 Hz) / 4.77 ms | 0.6599 ± 0.0269 | 0.9424 ± 0.0470 | 35.33 ± 0.48% | 17.12 ± 0.23% | 8.00 ± 0.22% |
-| RadarHD (41f) | 2.0 s | 1,761.2 | 17.51M | 54.54 | 8.03 ms (124.5 Hz) / 7.37 ms | 0.4587 | 0.5793 | 47.83% | 23.72% | 22.29% |
-| MMSRFormer | 0 s | 3,919.5 | 26.12M | 618.85 | 52.62 ms (19.0 Hz) / 85.36 ms | 0.3724 ± 0.0023 | 0.4802 ± 0.0068 | 51.65 ± 0.71% | 23.06 ± 0.56% | 32.44 ± 0.69% |
-| RadarSFD (50-step) | 0 s | 945.3 | 868.37M | 18,755.73 | 2,342.9 ms (0.43 Hz) / 2,262.3 ms | 0.3546 | 0.4121 | 52.92% | 25.52% | 21.81% |
-| Radar-Diffusion | 0 s | 459.2 | 33.99M | 53.02 | 50.35 ms (19.9 Hz) / 55.82 ms | 0.3242 ± 0.0019 | 0.3760 ± 0.0020 | 57.44 ± 0.43% | 23.02 ± 0.18% | 33.21 ± 0.47% |
-| **PolarSkipNet (Ours)** | **0 s** | **1,265.5** | **2.32M** | **29.79** | **12.05 ms (83.0 Hz) / 13.82 ms** | **0.2914 ± 0.0053** | **0.3612 ± 0.0071** | **61.31 ± 0.61%** | **30.38 ± 0.68%** | **36.95 ± 0.50%** |
+| U-Net | 0 s | 1,347.3 | 1.93M | 36.88 | 7.03 ms (142.2 Hz) / 4.38 ms | 0.6599 ± 0.0269 | 0.9424 ± 0.0470 | 35.33 ± 0.48% | 17.12 ± 0.23% | 8.00 ± 0.22% |
+| RadarHD (41f) | 2.0 s | 1,761.2 | 17.51M | 54.54 | 8.68 ms (115.3 Hz) / 6.62 ms | 0.4587 | 0.5793 | 47.83% | 23.72% | 22.29% |
+| mmSRFormer | 0 s | 3,919.5 | 26.12M | 618.85 | 53.10 ms (18.8 Hz) / 87.95 ms | 0.3724 ± 0.0023 | 0.4802 ± 0.0068 | 51.65 ± 0.71% | 23.06 ± 0.56% | 32.44 ± 0.69% |
+| RadarSFD (50-step) | 0 s | 945.3 | 868.37M | 18,755.73 | 2,601.9 ms (0.38 Hz) / 2,513.5 ms | 0.3546 | 0.4121 | 52.92% | 25.52% | 21.81% |
+| Radar-Diffusion | 0 s | 459.2 | 33.99M | 53.02 | 50.95 ms (19.6 Hz) / 57.16 ms | 0.3242 ± 0.0019 | 0.3760 ± 0.0020 | 57.44 ± 0.43% | 23.02 ± 0.18% | 33.21 ± 0.47% |
+| **PolarSkipNet (Ours)** | **0 s** | **1,265.5** | **2.32M** | **29.79** | **10.48 ms (95.4 Hz) / 11.93 ms** | **0.2914 ± 0.0053** | **0.3612 ± 0.0071** | **61.31 ± 0.61%** | **30.38 ± 0.68%** | **36.95 ± 0.50%** |
 
 <p align="center">
   <img src="assets/fig5_radarhd_qualitative.png" width="96%" alt="RadarHD Qualitative Comparison"/>
@@ -65,14 +65,16 @@ All self-trained models are evaluated over 3 independent seeds (`43, 44, 45`, me
 
 Evaluated on 1,900 frame pairs per stride and 120 contiguous frames per trajectory (`6.0 s` at `20 Hz`, mean LiDAR-ICP path length `1.31 m`; 3-seed mean ± `ddof=0` std).
 
-| Method | Adjacent ICP (cm / °)↓ | Adj Conv↑ | Stride-2 ICP (cm / °)↓ | S2 Conv↑ | Self-Pose ATE (m)↓ | Self-Pose Map IoU↑ |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| U-Net | 3.36 ± 0.22 / 0.63 ± 0.03° | 99.93% | 5.23 ± 0.13 / 0.89 ± 0.01° | 99.70% | 1.015 ± 0.073 | 19.1 ± 0.9% |
-| MMSRFormer | 2.87 ± 0.03 / 0.42 ± 0.01° | 100.0% | 4.88 ± 0.07 / 0.66 ± 0.01° | 100.0% | 0.569 ± 0.066 | 34.7 ± 0.6% |
-| RadarSFD | 9.50 / 1.03° | 99.95% | 10.78 / 1.19° | 99.95% | 0.715 | 30.8% |
-| Radar-Diffusion (Independent Noise) | 11.50 ± 0.29 / 1.26 ± 0.05° | 100.0% | 12.42 ± 0.24 / 1.38 ± 0.03° | 99.98% | 0.739 ± 0.069 | 34.7 ± 1.0% |
-| Radar-Diffusion (Fixed Noise) | **1.31 ± 0.01 / 0.23 ± 0.00°** | 100.0% | **3.14 ± 0.01 / 0.48 ± 0.01°** | 100.0% | 0.500 ± 0.024 | 35.2 ± 0.6% |
-| **PolarSkipNet (Ours)** | 1.77 ± 0.06 / 0.30 ± 0.01° | **100.0%** | 3.48 ± 0.07 / 0.53 ± 0.01° | **100.0%** | **0.388 ± 0.025** | **40.9 ± 0.8%** |
+| Method | Adjacent ICP (cm / °)↓ | Stride-2 ICP (cm / °)↓ | Self-Pose ATE (m)↓ | Self-Pose Map IoU↑ | Ref-Pose Map IoU↑ |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| 2D CA-CFAR | 1.13 / 0.21° | 2.02 / 0.48° | 0.335 | 23.1% | 25.9% |
+| U-Net | 3.36 ± 0.22 / 0.63° | 5.23 ± 0.13 / 0.89° | 1.015 ± 0.073 | 19.1 ± 0.9% | 26.4 ± 0.7% |
+| RadarHD (41f) | **1.11 / 0.21°** | 3.15 / 0.47° | 0.505 | 32.4% | 39.6% |
+| mmSRFormer | 2.87 ± 0.03 / 0.42° | 4.88 ± 0.07 / 0.66° | 0.569 ± 0.066 | 34.7 ± 0.6% | 40.8 ± 0.8% |
+| RadarSFD | 9.50 / 1.03° | 10.78 / 1.19° | 0.715 | 30.8% | 45.7% |
+| Radar-Diffusion (Independent Noise) | 11.50 ± 0.29 / 1.26° | 12.42 ± 0.24 / 1.38° | 0.739 ± 0.069 | 34.7 ± 1.0% | **49.2 ± 0.2%** |
+| Radar-Diffusion (Fixed Noise) | 1.31 ± 0.01 / 0.23° | **3.14 ± 0.01 / 0.48°** | 0.500 ± 0.024 | 35.2 ± 0.6% | 46.3 ± 0.3% |
+| **PolarSkipNet (Ours)** | 1.77 ± 0.06 / 0.30° | 3.48 ± 0.07 / 0.53° | **0.388 ± 0.025** | **40.9 ± 0.8%** | 46.4 ± 0.5% |
 
 <p align="center">
   <img src="assets/fig6_quantitative_analysis.png" width="96%" alt="Latency Breakdown and Sequential ICP Error"/>
@@ -88,9 +90,9 @@ Both TI AWR1843 and AWR1843 BOOST belong to the same single-chip radar family. *
 | *Direct:* RadarHD (41f) | 1,416.1 | 0.7293 | 0.8985 | 25.76% | 34.20% |
 | *Direct:* RadarSFD | 574.0 | 0.6798 | 0.8453 | 27.67% | 36.83% |
 | *Direct:* Radar-Diffusion (3s) | 310.5 | 0.5944 ± 0.0089 | 0.7159 ± 0.0107 | 32.73 ± 0.77% | 42.86 ± 0.81% |
-| *Direct:* MMSRFormer (3s) | 2,528.5 | 0.5728 ± 0.0062 | 0.7224 ± 0.0158 | 36.94 ± 0.30% | 46.10 ± 0.19% |
-| ***Direct:* PolarSkipNet (3s, `0.006/0.002`)** | **1,043.3** | **0.4871 ± 0.0089** | **0.6256 ± 0.0157** | **39.24 ± 0.56%** | **50.27 ± 0.59%** |
-| *LOBO:* MMSRFormer (1s) | 1,074.3 | 0.6392 | 0.9955 | 47.67% | 55.60% |
+| *Direct:* mmSRFormer (3s) | 2,528.5 | 0.5728 ± 0.0062 | 0.7224 ± 0.0158 | 36.94 ± 0.30% | 46.10 ± 0.19% |
+| ***Direct:* PolarSkipNet (3s, `0.006/0.002`)** | **1,102.9** | **0.4848 ± 0.0099** | **0.6246 ± 0.0176** | **39.59 ± 0.63%** | **50.49 ± 0.64%** |
+| *LOBO:* mmSRFormer (1s) | 1,074.3 | 0.6392 | 0.9955 | 47.67% | 55.60% |
 | *LOBO:* Radar-Diffusion (1s) | 850.1 | 0.4545 | 0.6013 | 48.54% | 57.77% |
 | ***LOBO:* PolarSkipNet (3s, 1.8 min/fold)** | **723.4** | **0.4078 ± 0.0105** | **0.5601 ± 0.0145** | **54.33 ± 0.07%** | **64.27 ± 0.25%** |
 
@@ -246,7 +248,7 @@ python scripts/compute_stats.py \
 - **Metric definitions**: All P/R/F1 and IoU values are **frame/trajectory macro-averages** (`mean(F1_i) ≠ harmonic(mean(P_i), mean(R_i))`). MHD uses mean-based Dubuisson–Jain `max(mean(p2g), mean(g2p))`, unlike the RadarHD paper's median nearest-neighbor MHD; all methods in our tables use the same code. Across all 18,575 RadarHD test frames (`±90°`), tested learned models produced `0` empty predictions (`238 / 13,198,866 = 0.0018%` official GT PCD points exceed `r = 10.8 m`, max `10.848 m`). `--same-k` performs deterministic post-hoc random subsampling to at most `K` points.
 - **Coordinate convention & ColoRadar half-bin check**: Official RadarHD `R_*.png` / `L_*.png` use endpoint-inclusive `np.linspace(0, 10.8, 256)` and `np.linspace(-90°, 90°, W)`, matching `F.grid_sample(..., align_corners=True)` (`0.0000°` error on both `W=64` and `W=512`). `build_polar_geo_channels()` (`polarskipnet/geometry.py`) and `project_coloradar_heatmap()` (`polarskipnet/dataset.py`) use `+0.5` bin centers; verifying exact `align_corners=False` on the `+0.5` ColoRadar cache yields **`39.41 ± 0.65%` F1@20cm (`+0.46 pp`, 4/5 scenes up)** and resampled `linspace` yields `38.91%`, confirming the half-bin offset did not inflate transfer.
 - **Causal Soft-Dice threshold compression**: Removing Soft-Dice (`wbce_only`, `seed=43`) shifts `mean(P̂)` up `2.26×` (`0.01452` vs `0.00644`) and val-tuned thresholds to conventional **`(0.20, 0.05)`** (`33×` vs default `0.006`, `20×` vs val-tuned `0.01`), where two-tier readout still beats single-threshold (`0.30`) by `+3.77 pp` F1@20cm (`59.92%` vs `56.15%`, `-50.0 mm` CD) and matched-K Top-K by `+6.74 pp`.
-- **Latency & FLOPs**: All six learned models in Table 1 are timed on the same RTX 4090 D (`Batch=1`, `PyTorch 2.14.0+cu130`, native `.half()` FP16 and FP32). PolarSkipNet end-to-end latency is `12.05 ms` (`83.0 Hz`, `11.19 ms` GPU + `0.86 ms` CPU readout) in FP16 and `13.82 ms` (`72.4 Hz`) in FP32. `29.79 GFLOPs` is measured with PyTorch `FlopCounterMode` (convolution ops).
+- **Latency & FLOPs**: All six learned models in Table 1 are timed in the same idle session on an RTX 4090 D (`Batch=1`, `PyTorch 2.14.0+cu130`, native `.half()` FP16 and FP32). PolarSkipNet end-to-end latency is `10.48 ms` (`95.4 Hz`, `9.88 ms` GPU + `0.60 ms` CPU readout) in FP16 and `11.93 ms` (`83.8 Hz`) in FP32. `29.79 GFLOPs` is measured with PyTorch `FlopCounterMode` (convolution ops).
 - **Safe checkpoint loading**: All repo scripts load checkpoints with `torch.load(..., weights_only=True)`.
 
 ---
